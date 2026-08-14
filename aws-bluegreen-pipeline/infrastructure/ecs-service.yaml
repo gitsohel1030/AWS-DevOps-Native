@@ -1,0 +1,147 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  ECS Fargate cluster + service for the blue/green demo. The service uses
+  DeploymentController CODE_DEPLOY, which hands control of new task set
+  creation and traffic shifting to CodeDeploy instead of the ECS rolling
+  update mechanism.
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: bluegreen-demo
+
+  NetworkStackName:
+    Type: String
+    Description: Name of the already-deployed network stack (for Fn::ImportValue)
+    Default: bluegreen-network
+
+  ContainerPort:
+    Type: Number
+    Default: 5000
+
+  ContainerImage:
+    Type: String
+    Description: >
+      Initial image for the first deploy, before the pipeline has run.
+      CodeDeploy will manage all task definitions after this.
+    Default: public.ecr.aws/docker/library/httpd:latest
+
+  DesiredCount:
+    Type: Number
+    Default: 1
+
+Resources:
+  ECSCluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Sub "${EnvironmentName}-cluster"
+
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/ecs/${EnvironmentName}"
+      RetentionInDays: 14
+
+  TaskExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${EnvironmentName}-task-execution-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+
+  TaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${EnvironmentName}-task-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      # Add app-specific permissions here (e.g. S3, DynamoDB access) as needed.
+
+  TaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub "${EnvironmentName}-task"
+      RequiresCompatibilities:
+        - FARGATE
+      NetworkMode: awsvpc
+      Cpu: "256"
+      Memory: "512"
+      ExecutionRoleArn: !GetAtt TaskExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      ContainerDefinitions:
+        - Name: app
+          Image: !Ref ContainerImage
+          PortMappings:
+            - ContainerPort: !Ref ContainerPort
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: app
+
+  ECSService:
+    Type: AWS::ECS::Service
+    Properties:
+      ServiceName: !Sub "${EnvironmentName}-service"
+      Cluster: !Ref ECSCluster
+      TaskDefinition: !Ref TaskDefinition
+      DesiredCount: !Ref DesiredCount
+      LaunchType: FARGATE
+      DeploymentController:
+        Type: CODE_DEPLOY
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED
+          Subnets:
+            - Fn::ImportValue: !Sub "${NetworkStackName}-PublicSubnet1"
+            - Fn::ImportValue: !Sub "${NetworkStackName}-PublicSubnet2"
+          SecurityGroups:
+            - Fn::ImportValue: !Sub "${NetworkStackName}-ECSSecurityGroupId"
+      LoadBalancers:
+        - ContainerName: app
+          ContainerPort: !Ref ContainerPort
+          TargetGroupArn:
+            Fn::ImportValue: !Sub "${NetworkStackName}-TargetGroupBlueArn"
+    # NOTE: After the first CodeDeploy blue/green deployment, ECS/CodeDeploy
+    # own further task set + target group swaps. CloudFormation will still
+    # think traffic is on the blue TG - that's expected and fine; don't
+    # update this resource's LoadBalancers block after go-live.
+
+Outputs:
+  ClusterName:
+    Value: !Ref ECSCluster
+    Export:
+      Name: !Sub "${EnvironmentName}-ClusterName"
+
+  ServiceName:
+    Value: !GetAtt ECSService.Name
+    Export:
+      Name: !Sub "${EnvironmentName}-ServiceName"
+
+  TaskExecutionRoleArn:
+    Value: !GetAtt TaskExecutionRole.Arn
+    Export:
+      Name: !Sub "${EnvironmentName}-TaskExecutionRoleArn"
+
+  TaskRoleArn:
+    Value: !GetAtt TaskRole.Arn
+    Export:
+      Name: !Sub "${EnvironmentName}-TaskRoleArn"
+
+  LogGroupName:
+    Value: !Ref LogGroup
+    Export:
+      Name: !Sub "${EnvironmentName}-LogGroupName"

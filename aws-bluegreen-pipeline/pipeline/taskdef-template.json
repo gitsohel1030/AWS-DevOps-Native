@@ -1,0 +1,29 @@
+{
+  "family": "TASK_FAMILY_PLACEHOLDER",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "256",
+  "memory": "512",
+  "executionRoleArn": "TASK_EXECUTION_ROLE_ARN_PLACEHOLDER",
+  "taskRoleArn": "TASK_ROLE_ARN_PLACEHOLDER",
+  "containerDefinitions": [
+    {
+      "name": "CONTAINER_NAME_PLACEHOLDER",
+      "image": "<IMAGE1_NAME>",
+      "portMappings": [
+        {
+          "containerPort": CONTAINER_PORT_PLACEHOLDER,
+          "protocol": "tcp"
+        }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "LOG_GROUP_PLACEHOLDER",
+          "awslogs-region": "AWS_REGION_PLACEHOLDER",
+          "awslogs-stream-prefix": "app"
+        }
+      }
+    }
+  ]
+}

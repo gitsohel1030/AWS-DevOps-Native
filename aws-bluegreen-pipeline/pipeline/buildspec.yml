@@ -1,0 +1,45 @@
+version: 0.2
+
+phases:
+  pre_build:
+    commands:
+      - echo "Logging in to ECR..."
+      - aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin $AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com
+      - IMAGE_TAG=$(echo $CODEBUILD_RESOLVED_SOURCE_VERSION | cut -c1-8)
+      - if [ -z "$IMAGE_TAG" ]; then IMAGE_TAG=latest; fi
+      - echo "Using image tag $IMAGE_TAG"
+
+  build:
+    commands:
+      - echo "Building Docker image..."
+      - docker build -t $ECR_REPOSITORY_URI:$IMAGE_TAG -t $ECR_REPOSITORY_URI:latest ./app
+
+  post_build:
+    commands:
+      - echo "Pushing image to ECR..."
+      - docker push $ECR_REPOSITORY_URI:$IMAGE_TAG
+      - docker push $ECR_REPOSITORY_URI:latest
+
+      - echo "Writing imageDetail.json for the CodeDeployToECS action..."
+      - printf '{"ImageURI":"%s"}' "$ECR_REPOSITORY_URI:$IMAGE_TAG" > imageDetail.json
+
+      - echo "Filling taskdef.json from template..."
+      - >
+        sed -e "s#TASK_FAMILY_PLACEHOLDER#$TASK_FAMILY#g"
+            -e "s#TASK_EXECUTION_ROLE_ARN_PLACEHOLDER#$TASK_EXECUTION_ROLE_ARN#g"
+            -e "s#TASK_ROLE_ARN_PLACEHOLDER#$TASK_ROLE_ARN#g"
+            -e "s#CONTAINER_NAME_PLACEHOLDER#$CONTAINER_NAME#g"
+            -e "s#CONTAINER_PORT_PLACEHOLDER#$CONTAINER_PORT#g"
+            -e "s#LOG_GROUP_PLACEHOLDER#$LOG_GROUP#g"
+            -e "s#AWS_REGION_PLACEHOLDER#$AWS_REGION#g"
+            pipeline/taskdef-template.json > taskdef.json
+      - cat taskdef.json
+
+      - echo "Copying appspec.yaml to build output root..."
+      - cp pipeline/appspec.yaml appspec.yaml
+
+artifacts:
+  files:
+    - imageDetail.json
+    - taskdef.json
+    - appspec.yaml
